@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "cd frontend-react && npm install && npm run build",
+  "outputDirectory": "frontend-react/dist",
+  "framework": "vite",
+  "rewrites": [
+    {
+      "source": "/console",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/((?!api|assets|decoy-admin|docs|ws|hero-pan-texture\\.png|kavach-elai-engine\\.png|kavach-logo\\.svg|kavach-mesh-visual\\.svg).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

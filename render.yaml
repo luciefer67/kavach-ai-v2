@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: kavach-ai-v2-backend
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: KAVACH_REQUIRE_AUTH
+        value: "false"
+      - key: KAVACH_ENABLE_FIREWALL_BLOCK
+        value: "false"
