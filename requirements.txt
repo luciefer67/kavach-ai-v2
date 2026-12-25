@@ -1,0 +1,17 @@
+fastapi
+uvicorn
+pydantic
+torch
+numpy
+pandas
+scikit-learn
+joblib
+requests
+scapy
+onnx
+onnxruntime
+captum
+flwr
+sqlalchemy
+pyjwt
+bcrypt

@@ -1,45 +1,49 @@
-import torch
+import os
 import numpy as np
+import torch
 from sklearn.metrics import accuracy_score, confusion_matrix, classification_report
-from sklearn.preprocessing import LabelEncoder
-import joblib
+from ml.train_lstm import KavachELAI
 
-# Load data
-X = np.load("ml/datasets/processed/X_seq.npy")
-y = np.load("ml/datasets/processed/y_seq.npy")
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+X_PATH = os.path.join(BASE_DIR, "ml", "datasets", "processed", "X_seq.npy")
+Y_PATH = os.path.join(BASE_DIR, "ml", "datasets", "processed", "y_seq.npy")
+MODEL_PATH = os.path.join(BASE_DIR, "ml", "kavach_lstm_v2.pth")
 
-# Encode labels
-le = LabelEncoder()
-y = le.fit_transform(y)
 
-# Load model
-checkpoint = torch.load("ml/kavach_lstm_v2.pth", map_location="cpu")
-model_state = checkpoint["model_state"]
-label_encoder = checkpoint["label_encoder"]
+def main() -> None:
+    X = np.load(X_PATH)
+    y = np.load(Y_PATH)
 
-import torch.nn as nn
+    checkpoint = torch.load(MODEL_PATH, map_location="cpu", weights_only=False)
+    class_names = checkpoint.get("class_names", ["Benign", "PortScan"])
+    mean = np.array(checkpoint["scaler_mean"], dtype=np.float32)
+    std = np.array(checkpoint["scaler_std"], dtype=np.float32)
 
-class KavachLSTM(nn.Module):
-    def __init__(self, input_size, hidden_size, num_classes):
-        super().__init__()
-        self.lstm = nn.LSTM(input_size, hidden_size, batch_first=True)
-        self.fc = nn.Linear(hidden_size, num_classes)
+    model = KavachELAI(
+        input_size=checkpoint.get("input_size", X.shape[2]),
+        conv_channels=checkpoint.get("conv_channels", 32),
+        hidden_size=checkpoint.get("hidden_size", 48),
+        num_classes=checkpoint.get("num_classes", len(class_names)),
+    )
+    model.load_state_dict(checkpoint["model_state"])
+    model.eval()
 
-    def forward(self, x):
-        out, _ = self.lstm(x)
-        return self.fc(out[:, -1, :])
+    rng = np.random.default_rng(7)
+    idx = rng.choice(len(X), size=min(20000, len(X)), replace=False)
+    X_eval = (np.log1p(np.clip(X[idx].astype(np.float32), 0.0, None)) - mean) / std
+    y_eval = y[idx]
 
-model = KavachLSTM(X.shape[2], 64, len(np.unique(y)))
-model.load_state_dict(model_state)
-model.eval()
+    with torch.no_grad():
+        preds = model(torch.tensor(X_eval, dtype=torch.float32))
+        y_pred = torch.argmax(preds, dim=1).numpy()
 
-# Predict
-with torch.no_grad():
-    preds = model(torch.tensor(X, dtype=torch.float32))
-    y_pred = torch.argmax(preds, dim=1).numpy()
+    print("Architecture:", checkpoint.get("architecture", "KavachELAI"))
+    print("Accuracy:", round(float(accuracy_score(y_eval, y_pred)), 4))
+    print("\nConfusion Matrix:")
+    print(confusion_matrix(y_eval, y_pred))
+    print("\nClassification Report:")
+    print(classification_report(y_eval, y_pred, target_names=class_names))
 
-print("✅ Accuracy:", accuracy_score(y, y_pred))
-print("\n📊 Confusion Matrix:")
-print(confusion_matrix(y, y_pred))
-print("\n📄 Classification Report:")
-print(classification_report(y, y_pred, target_names=label_encoder.classes_))
+
+if __name__ == "__main__":
+    main()

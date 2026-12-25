@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kavach AI v2 - ELAI Decentralized Cyber Defense Console</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <svg class="brand-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 2L4 5.5V11.2C4 16.4 7.4 21.1 12 22.5C16.6 21.1 20 16.4 20 11.2V5.5L12 2Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M8.5 12.2L10.8 14.5L15.8 9.5" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="brand-name">Kavach AI v2</span>
+      </div>
+
+      <nav class="topbar-nav" aria-label="Primary">
+        <a href="#architecture" class="nav-link">Architecture</a>
+        <a href="#analyzer" class="nav-link">ELAI analyzer</a>
+        <a href="#alerts" class="nav-link">Alert feed</a>
+        <a href="#forensics" class="nav-link">Forensics &amp; deception</a>
+        <a href="#diagnostics" class="nav-link">Edge metrics</a>
+        <a href="/docs" class="nav-link" target="_blank" rel="noopener">API docs</a>
+      </nav>
+
+      <div class="topbar-actions">
+        <button id="btn-ghost" type="button" role="switch" aria-checked="false" class="ghost-switch">
+          <span>Ghost mode: Off</span>
+        </button>
+        <button id="btn-simulate" type="button" class="btn-primary">Simulate 8 flows</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- KPI Row -->
+    <section class="kpi-grid" aria-label="Operational metrics">
+      <article class="kpi-item">
+        <p class="kpi-label">Total inferences</p>
+        <p id="kpi-total" class="kpi-value">0</p>
+        <p id="kpi-benign" class="kpi-sub">0 benign flows</p>
+      </article>
+      <article class="kpi-item">
+        <p class="kpi-label">PortScan alerts</p>
+        <p id="kpi-threats" class="kpi-value value-threat">0</p>
+        <p id="kpi-threat-rate" class="kpi-sub">0.0% threat rate</p>
+      </article>
+      <article class="kpi-item">
+        <p class="kpi-label">ELAI accuracy</p>
+        <p id="kpi-accuracy" class="kpi-value value-ok">--</p>
+        <p id="kpi-footprint" class="kpi-sub">Edge footprint --</p>
+      </article>
+      <article class="kpi-item">
+        <p class="kpi-label">Forensic ledger</p>
+        <p id="kpi-blocks" class="kpi-value">0 blocks</p>
+        <p id="kpi-chain-status" class="kpi-sub">SHA-256 verifying...</p>
+      </article>
+    </section>
+
+    <!-- 6-Layer Kavach Architecture Strip -->
+    <section id="architecture" class="panel" aria-labelledby="arch-heading">
+      <div class="panel-head wrap-head">
+        <h2 id="arch-heading" class="panel-title">Decentralized defense layers</h2>
+        <span id="system-status" class="status-text" role="status" aria-live="polite">Checking engine...</span>
+      </div>
+      <div id="layer-grid" class="layer-grid">
+        <div class="layer-cell"><p class="field-label">Loading 6-layer topology...</p></div>
+      </div>
+    </section>
+
+    <!-- ELAI Sequence Analyzer + Explainable Verdict -->
+    <section id="analyzer" class="panel-grid" aria-labelledby="analyzer-heading">
+      <div class="panel">
+        <div class="panel-head">
+          <h1 id="analyzer-heading" class="panel-title">ELAI threat analyzer</h1>
+          <div class="segmented" role="tablist" aria-label="Input mode">
+            <button id="tab-preset" type="button" role="tab" aria-selected="true" class="seg-btn active">Preset flows</button>
+            <button id="tab-custom" type="button" role="tab" aria-selected="false" class="seg-btn">Custom JSON</button>
+          </div>
+        </div>
+
+        <form id="infer-form" class="form-stack">
+          <div id="preset-controls" class="field">
+            <label for="sample-select" class="field-label">Real CICIDS2017 traffic sample</label>
+            <select id="sample-select" class="input-control">
+              <option value="">Loading samples...</option>
+            </select>
+          </div>
+
+          <div id="custom-controls" class="field hidden">
+            <label for="sequence-json" class="field-label">Sequence matrix ([timesteps, 3]: packet_count, packet_rate, byte_rate)</label>
+            <textarea id="sequence-json" class="input-control code-area" rows="6" spellcheck="false"></textarea>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="source-ip" class="field-label">Source IP</label>
+              <input id="source-ip" type="text" class="input-control" value="192.168.10.14" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="dest-port" class="field-label">Destination port</label>
+              <input id="dest-port" type="number" class="input-control" value="80" min="1" max="65535">
+            </div>
+          </div>
+
+          <p id="form-error" class="form-error hidden" role="alert"></p>
+
+          <div class="form-actions">
+            <button id="btn-infer" type="submit" class="btn-primary">Run ELAI inference</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Explainable verdict (XAI)</h2>
+          <span id="verdict-latency" class="muted-meta">Ready</span>
+        </div>
+
+        <div id="verdict-empty" class="empty-state">
+          <p>Run an inference or simulate flows to inspect CNN-LSTM+Attention classification, SHAP-style feature attributions, MITRE ATT&amp;CK mapping, and autonomous defense action.</p>
+        </div>
+
+        <div id="verdict-body" class="verdict-body hidden">
+          <div class="verdict-top">
+            <div>
+              <p class="field-label">Predicted class</p>
+              <p id="verdict-class" class="verdict-class">--</p>
+            </div>
+            <div class="verdict-conf-box">
+              <p class="field-label">Confidence</p>
+              <p id="verdict-conf" class="verdict-conf">--</p>
+            </div>
+          </div>
+
+          <div class="meta-strip">
+            <div>
+              <span class="feat-label">MITRE ATT&amp;CK</span>
+              <span id="verdict-mitre" class="feat-val">--</span>
+            </div>
+            <div>
+              <span class="feat-label">Autonomous response</span>
+              <span id="verdict-action" class="feat-val">--</span>
+            </div>
+            <div>
+              <span class="feat-label">Zero-day anomaly</span>
+              <span id="verdict-anomaly" class="feat-val tabular">--</span>
+            </div>
+          </div>
+
+          <!-- XAI Feature Attribution -->
+          <div class="xai-block">
+            <p class="field-label">Feature attribution (SHAP-style occlusion impact)</p>
+            <div id="xai-attr-list" class="prob-list"></div>
+          </div>
+
+          <!-- 10-step Temporal Attention Heatmap -->
+          <div class="xai-block">
+            <div class="prob-labels">
+              <span class="field-label">Temporal attention weights (T1 to T10)</span>
+              <span id="xai-peak" class="muted-meta">Peak: --</span>
+            </div>
+            <div id="attn-heatmap" class="attn-heatmap" role="img" aria-label="Temporal attention distribution across 10 timesteps"></div>
+          </div>
+
+          <p id="xai-rationale" class="rationale-text"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Alert Feed -->
+    <section id="alerts" class="panel" aria-labelledby="alerts-heading">
+      <div class="panel-head wrap-head">
+        <h2 id="alerts-heading" class="panel-title">Live alert feed</h2>
+        <div class="toolbar">
+          <div class="segmented" role="tablist" aria-label="Alert filter">
+            <button type="button" role="tab" aria-selected="true" class="seg-btn active" data-filter="all">All</button>
+            <button type="button" role="tab" aria-selected="false" class="seg-btn" data-filter="threats">PortScan</button>
+            <button type="button" role="tab" aria-selected="false" class="seg-btn" data-filter="benign">Benign</button>
+          </div>
+          <label class="toggle-label">
+            <input id="auto-refresh" type="checkbox" checked>
+            <span>Auto-refresh</span>
+          </label>
+          <button id="btn-clear" type="button" class="btn-subtle">Clear log</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Event ID</th>
+              <th scope="col">Time (UTC)</th>
+              <th scope="col">Mesh node</th>
+              <th scope="col">Source IP:Port</th>
+              <th scope="col">Prediction</th>
+              <th scope="col">Confidence</th>
+              <th scope="col">Response action</th>
+              <th scope="col">Audit hash</th>
+            </tr>
+          </thead>
+          <tbody id="alerts-tbody">
+            <tr>
+              <td colspan="8" class="table-empty">No telemetry events yet. Click "Simulate 8 flows" or run an inference above.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Blockchain Forensics & Deception Network -->
+    <section id="forensics" class="panel-grid" aria-labelledby="blockchain-heading">
+      <div class="panel">
+        <div class="panel-head wrap-head">
+          <h2 id="blockchain-heading" class="panel-title">Blockchain forensic ledger</h2>
+          <button id="btn-verify-chain" type="button" class="btn-subtle">Verify SHA-256 chain</button>
+        </div>
+        <div class="merkle-box">
+          <span class="feat-label">Current Merkle root</span>
+          <code id="merkle-root" class="hash-code">--</code>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Block</th>
+                <th scope="col">Event type</th>
+                <th scope="col">Block hash</th>
+                <th scope="col">Time (UTC)</th>
+              </tr>
+            </thead>
+            <tbody id="blockchain-tbody">
+              <tr><td colspan="4" class="table-empty">Loading ledger...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head wrap-head">
+          <h2 class="panel-title">Deception network &amp; honeypots</h2>
+          <div class="toolbar">
+            <a href="/decoy-admin" target="_blank" rel="noopener" class="nav-link">Open decoy portal</a>
+            <button id="btn-trigger-trap" type="button" class="btn-subtle">Test sensor probe</button>
+          </div>
+        </div>
+        <div id="trap-list" class="trap-list"></div>
+        <div class="sub-divider">
+          <p class="field-label">Recent attacker captures</p>
+          <div id="deception-log" class="capture-list">
+            <p class="muted-meta">No deception captures recorded yet.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Model Diagnostics & Edge Efficiency -->
+    <section id="diagnostics" class="panel-grid" aria-labelledby="diag-heading">
+      <div class="panel">
+        <div class="panel-head">
+          <h2 id="diag-heading" class="panel-title">Confusion matrix (held-out test set)</h2>
+          <span id="diag-samples" class="muted-meta">--</span>
+        </div>
+        <div class="cm-grid" role="table" aria-label="Confusion matrix">
+          <div class="cm-header"></div>
+          <div class="cm-header">Pred Benign</div>
+          <div class="cm-header">Pred PortScan</div>
+
+          <div class="cm-row-label">Actual Benign</div>
+          <div class="cm-cell cm-good">
+            <span id="cm-tn" class="cm-num tabular">0</span>
+            <span class="cm-caption">True benign</span>
+          </div>
+          <div class="cm-cell cm-warn">
+            <span id="cm-fp" class="cm-num tabular">0</span>
+            <span class="cm-caption">False positive</span>
+          </div>
+
+          <div class="cm-row-label">Actual PortScan</div>
+          <div class="cm-cell cm-warn">
+            <span id="cm-fn" class="cm-num tabular">0</span>
+            <span class="cm-caption">Missed threat</span>
+          </div>
+          <div class="cm-cell cm-good">
+            <span id="cm-tp" class="cm-num tabular">0</span>
+            <span class="cm-caption">True PortScan</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">ELAI edge efficiency (arXiv:2504.16118)</h2>
+        </div>
+        <dl class="spec-list">
+          <div class="spec-row">
+            <dt>Model architecture</dt>
+            <dd id="spec-arch">KavachELAI (1D-CNN + LSTM + Attention)</dd>
+          </div>
+          <div class="spec-row">
+            <dt>Trainable parameters</dt>
+            <dd id="spec-params" class="tabular">--</dd>
+          </div>
+          <div class="spec-row">
+            <dt>FP32 vs INT8 model size</dt>
+            <dd id="spec-size" class="tabular">--</dd>
+          </div>
+          <div class="spec-row">
+            <dt>FP32 vs INT8 latency</dt>
+            <dd id="spec-lat" class="tabular">--</dd>
+          </div>
+          <div class="spec-row">
+            <dt>Precision / Recall / F1</dt>
+            <dd id="spec-pr" class="tabular">--</dd>
+          </div>
+          <div class="spec-row">
+            <dt>Collector agent CLI</dt>
+            <dd><code>python agent/collector.py --count 15</code></dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
