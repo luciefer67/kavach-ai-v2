@@ -74,10 +74,15 @@ def serve_dashboard():
 
 
 @app.get("/hero-pan-texture.png", include_in_schema=False)
-def serve_hero_texture():
-    tex_path = os.path.join(REACT_DIST_DIR, "hero-pan-texture.png")
-    if os.path.exists(tex_path):
-        return FileResponse(tex_path, media_type="image/png")
+@app.get("/kavach-elai-engine.png", include_in_schema=False)
+@app.get("/kavach-logo.svg", include_in_schema=False)
+@app.get("/kavach-mesh-visual.svg", include_in_schema=False)
+def serve_public_asset(request: Request):
+    asset_name = request.url.path.lstrip("/")
+    media_type = "image/svg+xml" if asset_name.endswith(".svg") else "image/png"
+    asset_path = os.path.join(REACT_DIST_DIR, asset_name)
+    if os.path.exists(asset_path):
+        return FileResponse(asset_path, media_type=media_type)
     return HTMLResponse(status_code=404, content="Not found")
 
 

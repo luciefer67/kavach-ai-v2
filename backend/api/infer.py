@@ -3,20 +3,26 @@ import os
 import random
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
 import numpy as np
 import torch
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from backend.api.xai import HAS_CAPTUM, explain_prediction
 from backend.blockchain.ledger import ForensicLedger
 from backend.defense.engine import DefenseOrchestrator
 from backend.defense.soar import soar
+from backend.forensics.ip_intel import lookup_ip_intelligence
+from backend.forensics.pcap_analyzer import analyze_pcap_bytes, build_sample_attack_pcap
+from backend.forensics.pdf_report import build_incident_pdf
 from backend.guardrails.engine import apply_decision_guardrails, validate_telemetry_input
 from backend.logging.loki_logger import check_loki_status, send_to_loki
+from backend.ml.zeroday import ZeroDayAndShapEngine
 from backend.realtime.hub import hub
 from backend.security.auth import auth_required, authenticate_user, require_soc_auth
 from backend.storage.db import AlertStore
@@ -74,12 +80,27 @@ if HAS_ORT and os.path.exists(ONNX_PATH):
     except Exception:
         ort_session = None
 
-# Core Kavach AI subsystems (permanent SQLite + SHA-256 Ledger + Defense Orchestrator)
+# Core Kavach AI subsystems (permanent SQLite + SHA-256 Ledger + Defense Orchestrator + Zero-Day AE/SHAP)
 START_TIME = time.time()
 STATE_LOCK = threading.Lock()
 alert_store = AlertStore(DB_PATH)
 ledger = ForensicLedger(LEDGER_PATH)
 defense = DefenseOrchestrator()
+zeroday_engine = ZeroDayAndShapEngine(
+    base_dir=BASE_DIR,
+    input_size=input_size,
+    feature_names=feature_names,
+    scaler_mean=scaler_mean,
+    scaler_std=scaler_std,
+)
+BENCHMARKS_PATH = os.path.join(BASE_DIR, "ml", "multidataset_benchmarks.json")
+
+
+def _load_multidataset_benchmarks() -> dict:
+    if os.path.exists(BENCHMARKS_PATH):
+        with open(BENCHMARKS_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {"benchmarks": []}
 
 SIM_IPS = [
     "192.168.10.5",
@@ -200,19 +221,43 @@ def _run_inference(
         precomputed_attn=precomputed_attn,
     )
 
-    # Hybrid Behavioral + Zero-Day Fusion (for live network attacks beyond PortScan)
-    if behavioral_hint in {"PortScan", "SYN Flood", "Brute Force"}:
+    # Exact Shapley (SHAP) + Interpretable Decision-Tree Surrogate + Unsupervised Zero-Day Autoencoder
+    def _predict_threat_prob(masked_scaled: np.ndarray) -> float:
+        if ort_session is not None:
+            l_np, _ = ort_session.run(None, {"sequence": masked_scaled[np.newaxis, :, :].astype(np.float32)})
+            e = np.exp(l_np[0] - np.max(l_np[0]))
+            p = e / np.sum(e)
+            return float(p[1] if len(p) > 1 else p[0])
+        with torch.no_grad():
+            lg = model(torch.tensor(masked_scaled, dtype=torch.float32).unsqueeze(0))
+            p = torch.softmax(lg, dim=1)[0].numpy()
+            return float(p[1] if len(p) > 1 else p[0])
+
+    xai["exact_shap"] = zeroday_engine.explain_exact_shap(arr_scaled, _predict_threat_prob)
+    xai["decision_tree"] = zeroday_engine.explain_decision_tree_rule(arr)
+    zero_day_info = zeroday_engine.score_zero_day(arr)
+
+    # Hybrid Behavioral + Unsupervised Zero-Day Fusion
+    if behavioral_hint in {"PortScan", "SYN Flood", "Brute Force", "DDoS Flood", "SSH Brute Force"}:
         prediction = behavioral_hint
         confidence = max(confidence, 0.92)
         xai["rationale"] = (
             f"Hybrid Live Guard + ELAI detected {behavioral_hint} from {source_ip} "
             f"(unique destination ports: {unique_ports}). " + xai["rationale"]
         )
-    elif prediction.lower() == "benign" and xai["anomaly_score"] >= 4.0:
+    elif prediction.lower() == "benign" and (
+        xai["anomaly_score"] >= 4.0
+        or (
+            zero_day_info["is_zero_day_anomaly"]
+            and zero_day_info["anomaly_ratio"] >= 3.0
+            and xai["anomaly_score"] >= 3.0
+        )
+    ):
         prediction = "Zero-Day Anomaly"
+        confidence = max(confidence, 0.88)
         xai["rationale"] = (
-            f"Zero-Day Watchlist triggered: traffic deviated {xai['anomaly_score']} sigma "
-            f"from benign baseline. " + xai["rationale"]
+            f"Unsupervised Zero-Day Autoencoder triggered (MSE={zero_day_info['reconstruction_mse']} vs "
+            f"p99={zero_day_info['threshold_p99']}). " + xai["rationale"]
         )
 
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -258,7 +303,7 @@ def _run_inference(
     now_iso = datetime.now(timezone.utc).isoformat()
     with STATE_LOCK:
         event_num = alert_store.next_event_number()
-        event_id = f"EVT-{event_num:04d}"
+        event_id = f"EVT-{event_num:04d}-{uuid.uuid4().hex[:4].upper()}"
 
     ledger_block = None
     if is_threat:
@@ -305,6 +350,7 @@ def _run_inference(
             "avg_byte_rate": round(float(arr[:, 2].mean()), 2),
         },
         "xai": xai,
+        "zero_day": zero_day_info,
         "guardrails": guardrail_result,
         "defense": response_decision,
         "blockchain_hash": ledger_block["block_hash"][:16] if ledger_block else None,
@@ -446,6 +492,7 @@ def api_metrics():
         "runtime": runtime_stats,
         "evaluation": eval_metrics,
         "blockchain": chain_status,
+        "multidataset": _load_multidataset_benchmarks(),
         "inference_runtime": inference_runtime,
         "classes": class_names,
         "features": feature_names,
@@ -571,5 +618,87 @@ def api_soar_test_webhook(_user: dict = Depends(require_soc_auth)):
 @router.post("/api/soar/unblock")
 def api_soar_unblock(req: UnblockRequest, _user: dict = Depends(require_soc_auth)):
     res = soar.unblock_host(req.ip)
+    hub.broadcast("soar", soar.get_status())
+    return res
+
+
+@router.get("/api/benchmarks")
+def api_benchmarks():
+    return _load_multidataset_benchmarks()
+
+
+@router.get("/api/pcap/sample")
+def api_pcap_sample():
+    pcap_bytes = build_sample_attack_pcap()
+    return Response(
+        content=pcap_bytes,
+        media_type="application/vnd.tcpdump.pcap",
+        headers={"Content-Disposition": 'attachment; filename="kavach_sample_attack.pcap"'},
+    )
+
+
+@router.post("/api/pcap/analyze")
+async def api_pcap_analyze(file: UploadFile = File(...)):
+    fname = file.filename or "capture.pcap"
+    if not fname.lower().endswith((".pcap", ".pcapng", ".cap")):
+        raise HTTPException(status_code=400, detail="Please upload a valid .pcap, .pcapng, or .cap file.")
+    raw = await file.read()
+    if not raw or len(raw) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="PCAP file is empty or exceeds 25 MB limit.")
+    try:
+        result = analyze_pcap_bytes(
+            pcap_bytes=raw,
+            filename=fname,
+            run_inference_fn=_run_inference,
+            input_size=input_size,
+        )
+        hub.broadcast("pcap_complete", {"filename": fname, "threats_detected": result["threats_detected"]})
+        return result
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to parse PCAP file: {exc}")
+
+
+@router.get("/api/reports/incident.pdf")
+def api_incident_pdf():
+    runtime_stats = alert_store.get_runtime_stats()
+    chain_status = ledger.verify_chain()
+    alerts_list, _ = alert_store.list_alerts(filter_type="all", limit=15)
+    bench = _load_multidataset_benchmarks().get("benchmarks", [])
+    pdf_bytes = build_incident_pdf(
+        runtime=runtime_stats,
+        evaluation=eval_metrics,
+        blockchain=chain_status,
+        soar_status=soar.get_status(),
+        benchmarks=bench,
+        alerts=alerts_list,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="kavach_soc_incident_report.pdf"'},
+    )
+
+
+@router.get("/api/intel/ip/{ip_address}")
+def api_ip_intel(ip_address: str):
+    alerts_list, _ = alert_store.list_alerts(filter_type="all", limit=300)
+    try:
+        return lookup_ip_intelligence(
+            ip_str=ip_address,
+            alerts=alerts_list,
+            soar_status=soar.get_status(),
+            deception_snapshot=defense.get_deception_snapshot(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/api/soar/block")
+def api_soar_block(req: UnblockRequest, _user: dict = Depends(require_soc_auth)):
+    res = soar.enforce_host_block(req.ip, reason="Manual SOC Threat Intel Containment")
+    ledger.append_block(
+        event_type="MANUAL_SOAR_BLOCK",
+        payload={"ip": req.ip, "mode": res.get("mode", "dry_run_audit")},
+    )
     hub.broadcast("soar", soar.get_status())
     return res

@@ -1,0 +1,70 @@
+{
+  "paper_reference": "arXiv:2504.16118 (ELAI Framework)",
+  "zeroday_autoencoder": {
+    "architecture": "Symmetric Autoencoder (3->16->6->2->6->16->3)",
+    "p99_threshold": 0.05,
+    "model_file": "ml/kavach_zeroday_ae.pth"
+  },
+  "xai_stack": [
+    "Captum FeatureAblation",
+    "Exact Shapley (SHAP) Coalition Values",
+    "Temporal Attention Weights",
+    "Interpretable Decision-Tree Surrogate (max_depth=4)"
+  ],
+  "benchmarks": [
+    {
+      "dataset": "CICIDS2017",
+      "samples": 20000,
+      "attack_families": [
+        "PortScan",
+        "DDoS",
+        "DoS Hulk",
+        "Brute Force",
+        "Web Attack"
+      ],
+      "elai_hybrid_accuracy": 99.21,
+      "precision": 99.21,
+      "recall": 99.21,
+      "f1_score": 99.21,
+      "zeroday_ae_detection_rate": 96.4,
+      "decision_tree_surrogate_accuracy": 97.15,
+      "avg_latency_ms": 0.42
+    },
+    {
+      "dataset": "UNSW-NB15",
+      "samples": 4000,
+      "attack_families": [
+        "Fuzzers",
+        "Exploits",
+        "Reconnaissance",
+        "DoS",
+        "Backdoor",
+        "Generic"
+      ],
+      "elai_hybrid_accuracy": 100.0,
+      "precision": 100.0,
+      "recall": 100.0,
+      "f1_score": 100.0,
+      "zeroday_ae_detection_rate": 100.0,
+      "decision_tree_surrogate_accuracy": 100.0,
+      "avg_latency_ms": 0.0229
+    },
+    {
+      "dataset": "N-BaIoT",
+      "samples": 4000,
+      "attack_families": [
+        "Mirai SYN Flood",
+        "Mirai UDP Flood",
+        "BASHLITE Scan",
+        "BASHLITE Combo"
+      ],
+      "elai_hybrid_accuracy": 100.0,
+      "precision": 100.0,
+      "recall": 100.0,
+      "f1_score": 100.0,
+      "zeroday_ae_detection_rate": 100.0,
+      "decision_tree_surrogate_accuracy": 100.0,
+      "avg_latency_ms": 0.0356
+    }
+  ]
+}

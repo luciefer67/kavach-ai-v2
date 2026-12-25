@@ -6,11 +6,15 @@ import {
   Ban,
   BellRing,
   Cpu,
+  Download,
   EyeOff,
   FileCode2,
+  FileDown,
   Fingerprint,
   Layers,
   Lock,
+  Network,
+  Play,
   Radar,
   Radio,
   RefreshCw,
@@ -20,6 +24,7 @@ import {
   ShieldCheck,
   Terminal,
   Trash2,
+  Upload,
   Zap,
 } from 'lucide-react';
 import VaporType from './reactbits/VaporType.jsx';
@@ -81,6 +86,129 @@ export default function SocConsole({
   const [webhookInput, setWebhookInput] = useState('');
   const [webhookMsg, setWebhookMsg] = useState('');
   const [busySoar, setBusySoar] = useState(false);
+  const [pcapResult, setPcapResult] = useState(null);
+  const [pcapError, setPcapError] = useState('');
+  const [busyPcap, setBusyPcap] = useState(false);
+  const [replayIdx, setReplayIdx] = useState(0);
+  const [intelIp, setIntelIp] = useState('185.220.101.44');
+  const [intelResult, setIntelResult] = useState(null);
+  const [intelError, setIntelError] = useState('');
+  const [busyIntel, setBusyIntel] = useState(false);
+  const [sdkTab, setSdkTab] = useState('agent');
+  const [copiedSdk, setCopiedSdk] = useState(false);
+
+  const liveBaseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://your-kavach-host';
+  const sdkSnippets = {
+    agent: `# Zero-Code Server Agent (Windows/Linux — monitors all incoming/outgoing IPs)
+python agent/live_sniffer.py --api-url ${liveBaseUrl}/api/infer --api-key YOUR_KAVACH_API_KEY`,
+    node: `// Node.js / Express Middleware (blocks malicious IPs in <50ms)
+app.use(async (req, res, next) => {
+  const r = await fetch("${liveBaseUrl}/api/infer", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-API-Key": process.env.KAVACH_API_KEY },
+    body: JSON.stringify({ sequence: req.flowMatrix, source_ip: req.ip, dest_port: 443 })
+  });
+  const verdict = await r.json();
+  if (verdict.is_threat) return res.status(403).json({ blocked_by: "Kavach AI", mitre: verdict.defense?.mitre });
+  next();
+});`,
+    python: `# Python / FastAPI / Django Integration
+import requests
+resp = requests.post(
+    "${liveBaseUrl}/api/infer",
+    headers={"X-API-Key": "YOUR_KAVACH_API_KEY"},
+    json={"sequence": flow_matrix, "source_ip": client_ip, "dest_port": 443},
+    timeout=2,
+).json()
+if resp.get("is_threat"):
+    raise PermissionError(f"Blocked by Kavach AI: {resp['prediction']}")`,
+    curl: `# Quick REST API Health & IP Reputation Check
+curl -s ${liveBaseUrl}/api/intel/ip/185.220.101.44`,
+  };
+
+  const handleIpLookup = async (e) => {
+    e.preventDefault();
+    const target = intelIp.trim();
+    if (!target) return;
+    setBusyIntel(true);
+    setIntelError('');
+    try {
+      const resp = await fetch(`/api/intel/ip/${encodeURIComponent(target)}`);
+      const data = await resp.json();
+      if (!resp.ok) {
+        setIntelError(data.detail || 'Invalid IP address');
+        setIntelResult(null);
+      } else {
+        setIntelResult(data);
+      }
+    } catch {
+      setIntelError('Could not reach IP intelligence endpoint.');
+    } finally {
+      setBusyIntel(false);
+    }
+  };
+
+  const handleManualBlockIp = async (ip) => {
+    setBusyIntel(true);
+    try {
+      await fetch('/api/soar/block', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ip }),
+      });
+      if (onRefreshAll) onRefreshAll();
+      const resp = await fetch(`/api/intel/ip/${encodeURIComponent(ip)}`);
+      if (resp.ok) setIntelResult(await resp.json());
+    } finally {
+      setBusyIntel(false);
+    }
+  };
+
+  const handleCopySdk = () => {
+    navigator.clipboard?.writeText(sdkSnippets[sdkTab] || '');
+    setCopiedSdk(true);
+    setTimeout(() => setCopiedSdk(false), 1800);
+  };
+
+  const handlePcapUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusyPcap(true);
+    setPcapError('');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const resp = await fetch('/api/pcap/analyze', { method: 'POST', body: fd });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setPcapError(data.detail || 'PCAP analysis failed');
+      } else {
+        setPcapResult(data);
+        if (onRefreshAll) onRefreshAll();
+      }
+    } catch {
+      setPcapError('Could not upload PCAP to backend.');
+    } finally {
+      setBusyPcap(false);
+    }
+  };
+
+  const topologyNodes = useMemo(() => {
+    const byIp = new Map();
+    (alerts || []).forEach((item) => {
+      const ip = item.source_ip || 'unknown';
+      const prev = byIp.get(ip) || { ip, count: 0, threats: 0, zeroDay: 0, lastVerdict: 'Benign', mitre: 'N/A' };
+      prev.count += 1;
+      if (item.is_threat) prev.threats += 1;
+      if (item.zero_day?.is_zero_day_anomaly) prev.zeroDay += 1;
+      prev.lastVerdict = item.prediction || prev.lastVerdict;
+      prev.mitre = item.defense?.mitre?.technique_id || prev.mitre;
+      byIp.set(ip, prev);
+    });
+    return Array.from(byIp.values()).slice(0, 8);
+  }, [alerts]);
+
+  const replayEvent = (alerts || [])[replayIdx] || (alerts || [])[0] || null;
 
   const handleWebhookSave = async (e) => {
     e.preventDefault();
@@ -173,9 +301,11 @@ export default function SocConsole({
 
           <div className="soc-brand-block">
             <div className="soc-title-row">
-              <span className="ent-brand-mark" aria-hidden="true">
-                <Shield size={16} strokeWidth={2.4} />
-              </span>
+              <img
+                src="/kavach-logo.svg"
+                alt="Kavach AI"
+                style={{ width: 28, height: 28, borderRadius: 6, flexShrink: 0 }}
+              />
               <h1 className="soc-title">KAVACH SOC</h1>
               <span className={`ent-pill ${backendOffline ? 'red' : 'green'}`}>
                 {statusText}
@@ -219,6 +349,16 @@ export default function SocConsole({
             <Zap size={15} aria-hidden="true" />
             <span>{busySimulate ? 'Simulating...' : 'Simulate 8 Flows'}</span>
           </button>
+
+          <a
+            href="/api/reports/incident.pdf"
+            className="btn-enterprise btn-enterprise-outline"
+            target="_blank"
+            rel="noreferrer"
+          >
+            <FileDown size={15} aria-hidden="true" />
+            <span>Export PDF Report</span>
+          </a>
 
           <a
             href="/docs"
@@ -865,6 +1005,245 @@ export default function SocConsole({
                 ))}
               </div>
             </div>
+          </div>
+        </section>
+
+        {/* PCAP Forensics Upload + Interactive Threat Topology & Attack Replay */}
+        <section className="soc-grid-2" aria-label="PCAP Forensics and Live Threat Topology">
+          <div className="soc-card">
+            <div className="soc-panel-head">
+              <div className="soc-panel-title">
+                <Upload size={17} aria-hidden="true" />
+                <h2>PCAP / PCAPNG Forensics Analyzer</h2>
+              </div>
+              <a
+                href="/api/pcap/sample"
+                className="btn-enterprise btn-enterprise-outline"
+                style={{ padding: '4px 10px', fontSize: 12 }}
+              >
+                <Download size={13} aria-hidden="true" />
+                <span>Sample Attack PCAP</span>
+              </a>
+            </div>
+            <p className="soc-meta" style={{ marginBottom: 12 }}>
+              Upload any Wireshark/tcpdump <code>.pcap</code> or <code>.pcapng</code> capture to run ELAI ONNX + Zero-Day Autoencoder + Exact SHAP &amp; Decision-Tree forensics.
+            </p>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 10,
+                padding: '16px 14px',
+                borderRadius: 8,
+                border: '1px dashed #a1a1aa',
+                cursor: 'pointer',
+                fontSize: 13,
+                fontWeight: 600,
+              }}
+            >
+              <Upload size={16} aria-hidden="true" />
+              <span>{busyPcap ? 'Parsing packets & scoring flows...' : 'Choose .pcap / .pcapng file to analyze'}</span>
+              <input type="file" accept=".pcap,.pcapng,.cap" onChange={handlePcapUpload} style={{ display: 'none' }} disabled={busyPcap} />
+            </label>
+            {pcapError && <p className="soc-meta" style={{ color: '#e11d48', marginTop: 8 }}>{pcapError}</p>}
+            {pcapResult && (
+              <div style={{ marginTop: 12 }}>
+                <div className="soc-cm-grid">
+                  <div className="soc-cm-box">
+                    <span>Packets / Flows</span>
+                    <strong className="tabular">{pcapResult.packets_parsed} / {pcapResult.flows_analyzed}</strong>
+                  </div>
+                  <div className="soc-cm-box">
+                    <span>Threats / Zero-Day</span>
+                    <strong className="tabular" style={{ color: '#e11d48' }}>{pcapResult.threats_detected} / {pcapResult.zero_day_anomalies}</strong>
+                  </div>
+                </div>
+                <div className="soc-trap-list" style={{ marginTop: 10 }}>
+                  {(pcapResult.top_talkers || []).slice(0, 4).map((t) => (
+                    <div key={`${t.source_ip}-${t.protocol}`} className="soc-kv-row">
+                      <span className="mono" style={{ fontSize: 12 }}>{t.source_ip} ({t.protocol} · {t.packets} pkts)</span>
+                      <span className={`ent-pill ${t.is_threat ? 'red' : 'green'}`}>{t.verdict}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="soc-card">
+            <div className="soc-panel-head">
+              <div className="soc-panel-title">
+                <Network size={17} aria-hidden="true" />
+                <h2>Live Threat Topology &amp; Attack Replay</h2>
+              </div>
+              <button
+                type="button"
+                className="btn-enterprise btn-enterprise-outline"
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setReplayIdx((prev) => ((alerts || []).length ? (prev + 1) % alerts.length : 0))}
+                disabled={!(alerts || []).length}
+              >
+                <Play size={13} aria-hidden="true" />
+                <span>Next Replay Step</span>
+              </button>
+            </div>
+
+            <div style={{ borderRadius: 10, overflow: 'hidden', background: '#09090b', border: '1px solid #27272a', marginBottom: 10 }}>
+              <svg viewBox="0 0 420 200" style={{ width: '100%', height: 190, display: 'block' }} role="img" aria-label="Live Attacker Host Topology">
+                <circle cx="210" cy="100" r="34" fill="#18181b" stroke="#fafafa" strokeWidth="1.5" />
+                <text x="210" y="97" textAnchor="middle" fill="#fafafa" fontSize="9" fontWeight="700">KAVACH</text>
+                <text x="210" y="109" textAnchor="middle" fill="#a1a1aa" fontSize="7">EDGE SOC</text>
+                {topologyNodes.map((node, i) => {
+                  const angle = (i / Math.max(topologyNodes.length, 1)) * Math.PI * 2 - Math.PI / 2;
+                  const nx = 210 + Math.cos(angle) * 140;
+                  const ny = 100 + Math.sin(angle) * 72;
+                  const stroke = node.threats > 0 ? '#e11d48' : node.zeroDay > 0 ? '#f59e0b' : '#10b981';
+                  return (
+                    <g key={node.ip}>
+                      <line x1="210" y1="100" x2={nx} y2={ny} stroke={stroke} strokeWidth="1.4" strokeDasharray={node.threats > 0 ? '4 3' : undefined} />
+                      <circle cx={nx} cy={ny} r="16" fill="#18181b" stroke={stroke} strokeWidth="1.8" />
+                      <text x={nx} y={ny + 3} textAnchor="middle" fill="#fafafa" fontSize="7" fontFamily="monospace">{node.ip.split('.').slice(-2).join('.')}</text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+
+            {replayEvent ? (
+              <div className="soc-trap-list">
+                <div className="soc-kv-row">
+                  <span>Replay Event #{replayIdx + 1}</span>
+                  <strong className="mono" style={{ fontSize: 12 }}>{replayEvent.source_ip}:{replayEvent.dest_port} ({replayEvent.prediction})</strong>
+                </div>
+                <div className="soc-kv-row">
+                  <span>Zero-Day Autoencoder MSE</span>
+                  <strong className="tabular">
+                    {replayEvent.zero_day ? `${replayEvent.zero_day.reconstruction_mse} (p99: ${replayEvent.zero_day.threshold_p99})` : '--'}
+                  </strong>
+                </div>
+                <div className="soc-kv-row">
+                  <span>Decision-Tree Rule</span>
+                  <strong className="mono" style={{ fontSize: 11 }}>
+                    {replayEvent.xai?.decision_tree?.rule_summary || 'Root leaf'}
+                  </strong>
+                </div>
+              </div>
+            ) : (
+              <p className="soc-meta">Run a simulation or upload a PCAP to replay live attack telemetry.</p>
+            )}
+          </div>
+        </section>
+
+        {/* IP Threat Intelligence Lookup + Connect Your App / Software SDK */}
+        <section className="soc-grid-2" aria-label="IP Threat Intelligence and Software Integration">
+          <div className="soc-card">
+            <div className="soc-panel-head">
+              <div className="soc-panel-title">
+                <Search size={17} aria-hidden="true" />
+                <h2>Live IP Threat Intelligence Lookup</h2>
+              </div>
+              <span className="soc-meta">GeoIP · SOC History · SOAR</span>
+            </div>
+            <p className="soc-meta" style={{ marginBottom: 10 }}>
+              Enter any public or LAN IP address to inspect GeoIP/ASN, local Kavach attack history, honeypot hits, and risk score.
+            </p>
+            <form onSubmit={handleIpLookup} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                value={intelIp}
+                onChange={(e) => setIntelIp(e.target.value)}
+                placeholder="e.g. 185.220.101.44 or 8.8.8.8"
+                style={{ flex: '1 1 200px', padding: '8px 12px', borderRadius: 6, border: '1px solid #27272a', background: '#09090b', color: '#fafafa', fontSize: 13 }}
+              />
+              <button type="submit" className="btn-enterprise btn-enterprise-red" disabled={busyIntel}>
+                {busyIntel ? 'Checking...' : 'Check IP'}
+              </button>
+            </form>
+            {intelError && <p className="soc-meta" style={{ color: '#e11d48', marginTop: 8 }}>{intelError}</p>}
+            {intelResult && (
+              <div style={{ marginTop: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className={`ent-pill ${intelResult.risk_score >= 35 ? 'red' : 'green'}`}>{intelResult.verdict}</span>
+                    <strong className="tabular" style={{ fontSize: 14 }}>Risk: {intelResult.risk_score}/100</strong>
+                  </div>
+                  {!intelResult.is_blocked && (
+                    <button
+                      type="button"
+                      className="btn-enterprise btn-enterprise-outline"
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={() => handleManualBlockIp(intelResult.ip)}
+                      disabled={busyIntel}
+                    >
+                      <Ban size={12} aria-hidden="true" />
+                      <span>Contain / Block IP</span>
+                    </button>
+                  )}
+                </div>
+                <div className="soc-trap-list">
+                  <div className="soc-kv-row">
+                    <span>Location &amp; ISP</span>
+                    <strong>{intelResult.geo?.country} · {intelResult.geo?.isp}</strong>
+                  </div>
+                  <div className="soc-kv-row">
+                    <span>ASN / Network Type</span>
+                    <strong className="mono" style={{ fontSize: 11 }}>{intelResult.geo?.asn} ({intelResult.ip_type})</strong>
+                  </div>
+                  <div className="soc-kv-row">
+                    <span>Kavach SOC History</span>
+                    <strong className="tabular">
+                      {intelResult.local_telemetry?.total_flows_seen} flows · {intelResult.local_telemetry?.threats_detected} threats · {intelResult.local_telemetry?.deception_trap_hits} decoy hits
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="soc-card">
+            <div className="soc-panel-head">
+              <div className="soc-panel-title">
+                <Terminal size={17} aria-hidden="true" />
+                <h2>Connect Your Software / Server</h2>
+              </div>
+              <button
+                type="button"
+                className="btn-enterprise btn-enterprise-outline"
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={handleCopySdk}
+              >
+                {copiedSdk ? 'Copied!' : 'Copy Snippet'}
+              </button>
+            </div>
+            <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
+              {[['agent', 'Server Agent'], ['node', 'Node.js'], ['python', 'Python'], ['curl', 'REST API']].map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`btn-enterprise ${sdkTab === id ? 'btn-enterprise-red' : 'btn-enterprise-outline'}`}
+                  style={{ padding: '4px 10px', fontSize: 12 }}
+                  onClick={() => setSdkTab(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <pre
+              style={{
+                background: '#09090b',
+                color: '#e4e4e7',
+                padding: 12,
+                borderRadius: 8,
+                border: '1px solid #27272a',
+                fontSize: 11.5,
+                overflowX: 'auto',
+                lineHeight: 1.5,
+                margin: 0,
+              }}
+            >
+              <code>{sdkSnippets[sdkTab]}</code>
+            </pre>
           </div>
         </section>
       </main>

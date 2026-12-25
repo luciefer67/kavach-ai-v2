@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" role="img" aria-label="Kavach AI Enterprise Logo">
+  <defs>
+    <linearGradient id="kavach-silver-l" x1="16" y1="12" x2="64" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F4F4F5"/>
+      <stop offset="50%" stop-color="#A1A1AA"/>
+      <stop offset="100%" stop-color="#52525B"/>
+    </linearGradient>
+    <linearGradient id="kavach-silver-r" x1="112" y1="12" x2="64" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D4D4D8"/>
+      <stop offset="50%" stop-color="#71717A"/>
+      <stop offset="100%" stop-color="#27272A"/>
+    </linearGradient>
+    <linearGradient id="kavach-crimson" x1="42" y1="46" x2="86" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FB7185"/>
+      <stop offset="45%" stop-color="#E11D48"/>
+      <stop offset="100%" stop-color="#9F1239"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="24" fill="#09090B"/>
+  <!-- Outer hexagonal faceted shield -->
+  <polygon points="64,12 108,36 108,88 64,116 20,88 20,36" fill="#18181B" stroke="#27272A" stroke-width="2"/>
+  <!-- Left titanium bevel -->
+  <polygon points="64,12 20,36 20,88 64,116 64,98 35,80 35,44 64,28" fill="url(#kavach-silver-l)"/>
+  <!-- Right graphite bevel -->
+  <polygon points="64,12 108,36 108,88 64,116 64,98 93,80 93,44 64,28" fill="url(#kavach-silver-r)"/>
+  <!-- Inner obsidian core -->
+  <polygon points="64,31 90,46 90,78 64,94 38,78 38,46" fill="#09090B"/>
+  <!-- Signal crimson precision chevron -->
+  <polygon points="44,53 64,66 84,53 64,84" fill="url(#kavach-crimson)"/>
+  <!-- Top precision facet highlight -->
+  <polygon points="64,12 78,20 64,28 50,20" fill="#FAFAFA" fill-opacity="0.85"/>
+</svg>

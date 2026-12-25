@@ -5,7 +5,7 @@ __pycache__/
 *.egg-info/
 
 # Runtime SQLite DB & local audit chain state
-backend/storage/*.db
+backend/storage/*.db*
 backend/blockchain/audit_chain.json
 
 # Node dependencies

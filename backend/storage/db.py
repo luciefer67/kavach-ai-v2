@@ -2,6 +2,7 @@
 
 import json
 import os
+import threading
 from sqlalchemy import Boolean, Column, Float, Integer, String, Text, create_engine, func
 from sqlalchemy.orm import declarative_base, sessionmaker
 
@@ -37,11 +38,17 @@ class AlertStore:
         )
         Base.metadata.create_all(self.engine)
         self.SessionLocal = sessionmaker(bind=self.engine, autoflush=False, autocommit=False)
-
-    def next_event_number(self) -> int:
+        self._counter_lock = threading.Lock()
         with self.SessionLocal() as db:
             max_id = db.query(func.max(AlertRecord.id)).scalar()
-            return int(max_id or 0) + 1
+            self._last_event_num = int(max_id or 0)
+
+    def next_event_number(self) -> int:
+        with self._counter_lock:
+            with self.SessionLocal() as db:
+                max_id = int(db.query(func.max(AlertRecord.id)).scalar() or 0)
+            self._last_event_num = max(self._last_event_num, max_id) + 1
+            return self._last_event_num
 
     def save_alert(self, record: dict) -> None:
         with self.SessionLocal() as db:
