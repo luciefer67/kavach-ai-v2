@@ -12,6 +12,7 @@ Usage:
 """
 
 import argparse
+import os
 import threading
 import time
 from collections import defaultdict, deque
@@ -23,10 +24,13 @@ AUTH_PORTS = {21, 22, 23, 445, 3389, 5900}
 
 
 class LiveFlowAggregator:
-    def __init__(self, base_url: str, window_sec: float = 1.0, seq_len: int = 10):
+    def __init__(self, base_url: str, window_sec: float = 1.0, seq_len: int = 10, api_key: str = ""):
         self.endpoint = base_url.rstrip("/") + "/infer"
         self.window_sec = window_sec
         self.seq_len = seq_len
+        self.session = requests.Session()
+        if api_key:
+            self.session.headers.update({"X-API-Key": api_key})
         self._lock = threading.Lock()
         self.current_buckets = defaultdict(self._empty_bucket)
         self.host_windows: dict[str, deque] = defaultdict(lambda: deque(maxlen=seq_len))
@@ -130,7 +134,7 @@ class LiveFlowAggregator:
 
     def _send(self, payload: dict) -> None:
         try:
-            resp = requests.post(self.endpoint, json=payload, timeout=3)
+            resp = self.session.post(self.endpoint, json=payload, timeout=3)
             if resp.ok:
                 data = resp.json()
                 tag = "ALERT" if data.get("is_threat") else "OK   "
@@ -145,9 +149,10 @@ class LiveFlowAggregator:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Kavach AI v2 Live Network Packet Sniffer")
-    parser.add_argument("--base-url", default="http://127.0.0.1:8000", help="FastAPI base URL")
+    parser.add_argument("--base-url", default=os.getenv("KAVACH_API_URL", "http://127.0.0.1:8000"), help="FastAPI base URL")
     parser.add_argument("--iface", default=None, help="Network interface name to sniff")
     parser.add_argument("--window", type=float, default=1.0, help="Aggregation window in seconds")
+    parser.add_argument("--api-key", default=os.getenv("KAVACH_API_KEY", ""), help="Optional X-API-Key header for auth")
     parser.add_argument("--list-ifaces", action="store_true", help="List available network interfaces")
     args = parser.parse_args()
 
@@ -157,7 +162,7 @@ def main() -> None:
             print(f"  {idx}. {name}")
         return
 
-    aggregator = LiveFlowAggregator(base_url=args.base_url, window_sec=args.window)
+    aggregator = LiveFlowAggregator(base_url=args.base_url, window_sec=args.window, api_key=args.api_key)
     flusher = threading.Thread(target=aggregator.flush_loop, daemon=True)
     flusher.start()
 

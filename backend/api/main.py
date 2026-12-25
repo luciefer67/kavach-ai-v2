@@ -1,9 +1,12 @@
+import asyncio
 import os
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+from backend.defense.soar import soar
+from backend.realtime.hub import hub
 from .infer import defense, ledger, router as infer_router
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -11,9 +14,9 @@ REACT_DIST_DIR = os.path.join(BASE_DIR, "frontend-react", "dist")
 FRONTEND_DIR = os.path.join(BASE_DIR, "frontend")
 
 app = FastAPI(
-    title="Kavach AI v2 - ELAI Decentralized Cyber Defense",
-    description="Explainable & Lightweight Hybrid CNN-LSTM+Attention Threat Hunting API with Blockchain Forensics & Deception Network",
-    version="2.1.0",
+    title="Kavach AI v2 - Autonomous Edge Cyber Defense",
+    description="Real-time ONNX Threat Detection, Captum XAI, WebSocket Telemetry, Active SOAR & SHA-256 Forensic Ledger",
+    version="2.2.0",
 )
 
 app.add_middleware(
@@ -37,7 +40,29 @@ if os.path.isdir(FRONTEND_DIR):
     app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
 
 
+@app.websocket("/ws/telemetry")
+async def websocket_telemetry(websocket: WebSocket):
+    """Real-time push stream for live alerts, deception captures, and posture changes."""
+    client = await hub.connect(websocket)
+    _, queue = client
+    try:
+        await websocket.send_json(
+            {"type": "connected", "data": {"status": "online", "clients": hub.active_connections()}}
+        )
+        while True:
+            try:
+                msg = await asyncio.wait_for(queue.get(), timeout=25.0)
+                await websocket.send_json(msg)
+            except asyncio.TimeoutError:
+                await websocket.send_json({"type": "heartbeat", "data": {"ok": True}})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        hub.disconnect(client)
+
+
 @app.get("/", include_in_schema=False)
+@app.get("/console", include_in_schema=False)
 def serve_dashboard():
     react_index = os.path.join(REACT_DIST_DIR, "index.html")
     if os.path.exists(react_index):
@@ -48,12 +73,20 @@ def serve_dashboard():
     return {"status": "running", "service": "kavach-ai-v2", "docs": "/docs"}
 
 
+@app.get("/hero-pan-texture.png", include_in_schema=False)
+def serve_hero_texture():
+    tex_path = os.path.join(REACT_DIST_DIR, "hero-pan-texture.png")
+    if os.path.exists(tex_path):
+        return FileResponse(tex_path, media_type="image/png")
+    return HTMLResponse(status_code=404, content="Not found")
+
+
 @app.get("/decoy-admin", response_class=HTMLResponse, include_in_schema=False)
 def decoy_admin_honeypot(request: Request):
-    """Defensive honeypot endpoint that logs unauthorized admin portal probes into Deception & Blockchain."""
+    """Defensive honeypot endpoint that logs unauthorized admin portal probes into Deception, Blockchain, WebSocket, and SOAR."""
     client_ip = request.client.host if request.client else "unknown"
     ua = request.headers.get("user-agent", "unknown")
-    defense.record_deception_hit(
+    ev = defense.record_deception_hit(
         trap_id="trap-admin",
         source_ip=client_ip,
         user_agent=ua,
@@ -63,14 +96,27 @@ def decoy_admin_honeypot(request: Request):
         event_type="DECEPTION_CAPTURE",
         payload={"trap": "trap-admin", "source_ip": client_ip, "path": "/decoy-admin"},
     )
+    hub.broadcast("deception", ev)
+    soar.dispatch_webhook_async(
+        "Kavach Honeypot Capture",
+        {
+            "id": "DECOY-ADMIN",
+            "prediction": "Unauthorized Admin Probe",
+            "confidence": 1.0,
+            "severity": "critical",
+            "source_ip": client_ip,
+            "dest_port": 8000,
+            "defense": {"action": "Captured by /decoy-admin sensor"},
+        },
+    )
     return HTMLResponse(
         content=(
             "<!DOCTYPE html><html><head><title>System Login</title></head>"
-            "<body style='font-family:sans-serif;background:#0b1120;color:#94a3b8;padding:3rem'>"
-            "<h2>403 Access Monitored</h2>"
-            "<p>This administrative endpoint is a Kavach AI v2 Deception Network sensor. "
+            "<body style='font-family:sans-serif;background:#09090b;color:#a1a1aa;padding:3rem'>"
+            "<h2 style='color:#fafafa'>403 Access Monitored</h2>"
+            "<p>This administrative endpoint is a Kavach AI Deception Network sensor. "
             "Your probe has been logged to the tamper-evident forensic ledger.</p>"
-            "<p><a href='/' style='color:#38bdf8'>Return to Kavach AI SOC Console</a></p>"
+            "<p><a href='/console' style='color:#e11d48'>Return to Kavach SOC Console</a></p>"
             "</body></html>"
         ),
         status_code=200,

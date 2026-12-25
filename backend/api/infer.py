@@ -8,14 +8,17 @@ from typing import Optional
 
 import numpy as np
 import torch
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.api.xai import HAS_CAPTUM, explain_prediction
 from backend.blockchain.ledger import ForensicLedger
 from backend.defense.engine import DefenseOrchestrator
+from backend.defense.soar import soar
 from backend.guardrails.engine import apply_decision_guardrails, validate_telemetry_input
 from backend.logging.loki_logger import check_loki_status, send_to_loki
+from backend.realtime.hub import hub
+from backend.security.auth import auth_required, authenticate_user, require_soc_auth
 from backend.storage.db import AlertStore
 from ml.train_lstm import KavachELAI
 
@@ -117,6 +120,20 @@ class DeceptionTriggerRequest(BaseModel):
     trap_id: str = Field(default="trap-ssh")
     source_ip: str = Field(default="172.16.0.99")
     notes: str = Field(default="Simulated reconnaissance probe against honeypot sensor")
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class SOARConfigRequest(BaseModel):
+    webhook_url: Optional[str] = None
+    firewall_enabled: Optional[bool] = None
+
+
+class UnblockRequest(BaseModel):
+    ip: str
 
 
 def _run_inference(
@@ -295,8 +312,17 @@ def _run_inference(
         "ground_truth": ground_truth,
     }
 
+    soar_result = None
+    if is_threat:
+        if confidence >= 0.85 or prediction in {"SYN Flood", "Brute Force"}:
+            soar_result = soar.enforce_host_block(source_ip, prediction)
+        soar.dispatch_webhook_async("Kavach Threat Alert", record)
+    record["soar"] = soar_result
+
     with STATE_LOCK:
         alert_store.save_alert(record)
+
+    hub.broadcast("alert", record)
 
     threading.Thread(
         target=send_to_loki,
@@ -353,6 +379,9 @@ def api_health():
         "ghost_mode": defense.ghost_mode,
         "blockchain_valid": chain_status["valid"],
         "blockchain_blocks": chain_status["blocks"],
+        "ws_clients": hub.active_connections(),
+        "auth_required": auth_required(),
+        "soar": soar.get_status(),
         "uptime_seconds": round(time.time() - START_TIME, 1),
     }
 
@@ -478,12 +507,13 @@ def api_blockchain_verify():
 
 
 @router.post("/api/ghost-mode")
-def api_ghost_mode(req: GhostModeRequest):
+def api_ghost_mode(req: GhostModeRequest, _user: dict = Depends(require_soc_auth)):
     result = defense.set_ghost_mode(req.enabled)
     block = ledger.append_block(
         event_type="GHOST_MODE_TOGGLE",
         payload={"ghost_mode": result["ghost_mode"], "posture": result["posture"]},
     )
+    hub.broadcast("ghost_mode", result)
     return {**result, "block_hash": block["block_hash"][:16]}
 
 
@@ -493,7 +523,7 @@ def api_deception():
 
 
 @router.post("/api/deception/trigger")
-def api_deception_trigger(req: DeceptionTriggerRequest):
+def api_deception_trigger(req: DeceptionTriggerRequest, _user: dict = Depends(require_soc_auth)):
     ev = defense.record_deception_hit(
         trap_id=req.trap_id,
         source_ip=req.source_ip,
@@ -504,4 +534,42 @@ def api_deception_trigger(req: DeceptionTriggerRequest):
         event_type="DECEPTION_CAPTURE",
         payload={"trap_id": req.trap_id, "source_ip": req.source_ip, "notes": req.notes},
     )
+    hub.broadcast("deception", ev)
     return {"captured": ev, "block_hash": block["block_hash"][:16]}
+
+
+@router.get("/api/auth/status")
+def api_auth_status():
+    return {"auth_required": auth_required()}
+
+
+@router.post("/api/auth/login")
+def api_auth_login(req: LoginRequest):
+    session = authenticate_user(req.username, req.password)
+    if not session:
+        raise HTTPException(status_code=401, detail="Invalid username or password.")
+    return session
+
+
+@router.get("/api/soar/status")
+def api_soar_status():
+    return soar.get_status()
+
+
+@router.post("/api/soar/config")
+def api_soar_config(req: SOARConfigRequest, _user: dict = Depends(require_soc_auth)):
+    status = soar.configure(webhook_url=req.webhook_url, firewall_enabled=req.firewall_enabled)
+    hub.broadcast("soar", status)
+    return status
+
+
+@router.post("/api/soar/test-webhook")
+def api_soar_test_webhook(_user: dict = Depends(require_soc_auth)):
+    return soar.send_test_webhook()
+
+
+@router.post("/api/soar/unblock")
+def api_soar_unblock(req: UnblockRequest, _user: dict = Depends(require_soc_auth)):
+    res = soar.unblock_host(req.ip)
+    hub.broadcast("soar", soar.get_status())
+    return res
