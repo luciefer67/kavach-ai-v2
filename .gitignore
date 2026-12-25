@@ -8,6 +8,9 @@ __pycache__/
 backend/storage/*.db
 backend/blockchain/audit_chain.json
 
+# Node dependencies
+frontend-react/node_modules/
+
 # OS / IDE
 .DS_Store
 Thumbs.db

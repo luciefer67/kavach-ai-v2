@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from .infer import defense, ledger, router as infer_router
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+REACT_DIST_DIR = os.path.join(BASE_DIR, "frontend-react", "dist")
 FRONTEND_DIR = os.path.join(BASE_DIR, "frontend")
 
 app = FastAPI(
@@ -25,12 +26,22 @@ app.add_middleware(
 
 app.include_router(infer_router)
 
+if os.path.isdir(os.path.join(REACT_DIST_DIR, "assets")):
+    app.mount(
+        "/assets",
+        StaticFiles(directory=os.path.join(REACT_DIST_DIR, "assets")),
+        name="react-assets",
+    )
+
 if os.path.isdir(FRONTEND_DIR):
     app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
 
 
 @app.get("/", include_in_schema=False)
 def serve_dashboard():
+    react_index = os.path.join(REACT_DIST_DIR, "index.html")
+    if os.path.exists(react_index):
+        return FileResponse(react_index)
     index_path = os.path.join(FRONTEND_DIR, "index.html")
     if os.path.exists(index_path):
         return FileResponse(index_path)
